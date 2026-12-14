@@ -37,6 +37,9 @@
 #include <Framework/OutputObjHeader.h>
 #include <Framework/runDataProcessing.h>
 
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
+
 #include <TF1.h>
 #include <TH1.h>
 #include <TH3.h>
@@ -917,6 +920,9 @@ struct FillPIDcolums {
   Produces<aod::PidInfo> pidInfoTable;
   void processPid(TracksPID const& tracks)
   {
+    if (!doprocessPid) {
+      return; // PID disabled: keep channels/EOS flowing but do nothing
+    }
     auto tracksWithITSPid = soa::Attach<TracksPID,
                                         aod::pidits::ITSNSigmaPi,
                                         aod::pidits::ITSNSigmaKa,
@@ -1494,10 +1500,6 @@ struct FillPIDcolums {
       pidInfoTable(averClusSizeCosl, track.itsNSigmaPi(), track.itsNSigmaKa(), track.itsNSigmaPr(), track.tpcNSigmaPi(), track.tpcNSigmaKa(), track.tpcNSigmaPr(), track.tofNSigmaPi(), track.tofNSigmaKa(), track.tofNSigmaPr());
     }
   }
-  // Keep-alive process: on by default so the task keeps its input/output channels
-  // (and the workflow terminates cleanly) even when processPid is switched off.
-  void processKeepAlive(aod::Collision const&) {}
-  PROCESS_SWITCH(FillPIDcolums, processKeepAlive, "Keep-alive process (keeps the task in the data flow when PID is off)", true);
   PROCESS_SWITCH(FillPIDcolums, processPid, "Fill PID flags and nSigma tables and PID QA", false);
 };
 
@@ -1762,6 +1764,9 @@ struct QAProcessCent {
   }
   void processPid(CollisionPID::iterator const& collision, soa::Filtered<soa::Join<aod::Tracks, aod::Flags, aod::PidInfo>> const& tracks)
   {
+    if (!doprocessPid) {
+      return; // PID disabled: keep channels/EOS flowing but do nothing
+    }
     if (cfgOpenDetailPlots) {
       const auto cent = collision.centFT0C();
       int currentBin = -1;
@@ -1985,10 +1990,6 @@ struct QAProcessCent {
       }
     }
   }
-  // Keep-alive process: on by default so the task keeps its input/output channels
-  // (and the workflow terminates cleanly) even when processPid is switched off.
-  void processKeepAlive(aod::Collision const&) {}
-  PROCESS_SWITCH(QAProcessCent, processKeepAlive, "Keep-alive process (keeps the task in the data flow when PID is off)", true);
   PROCESS_SWITCH(QAProcessCent, processPid, "PID QA vs centrality (requires PID tables)", false);
 };
 
@@ -3339,6 +3340,9 @@ struct FlowPidCme {
 
   void processPid(soa::Filtered<soa::Join<aod::Collisions, aod::EvSels, aod::CentFT0Cs, aod::Mults, aod::Qvectors>>::iterator const& collision, aod::BCsWithTimestamps const&, soa::Filtered<soa::Join<aod::Tracks, aod::TrackSelection, aod::TrackSelectionExtension, aod::TracksExtra, aod::Flags, aod::PidInfo>> const& tracks)
   {
+    if (!doprocessPid) {
+      return; // PID disabled: keep channels/EOS flowing but do nothing
+    }
     auto bc = collision.bc_as<aod::BCsWithTimestamps>();
     if ((hPosPrCut.empty()) || (hNegPrCut.empty())) {
       initCCDB(bc);
@@ -3496,10 +3500,6 @@ struct FlowPidCme {
       fillHistosFlowGammaDelta(collision, tracks1, tracks2, tracks3, cfgnMods->at(i));
     }
   }
-  // Keep-alive process: on by default so the task keeps its input/output channels
-  // (and the workflow terminates cleanly) even when processPid is switched off.
-  void processKeepAlive(aod::Collision const&) {}
-  PROCESS_SWITCH(FlowPidCme, processKeepAlive, "Keep-alive process (keeps the task in the data flow when PID is off)", true);
   PROCESS_SWITCH(FlowPidCme, processPid, "CME with identified particles (requires PID tables)", false);
 };
 
@@ -3868,6 +3868,9 @@ struct FlowHadronCme {
 
   void processHadron(soa::Filtered<soa::Join<aod::Collisions, aod::EvSels, aod::CentFT0Cs, aod::Mults, aod::Qvectors>>::iterator const& collision, soa::Filtered<soa::Join<aod::Tracks, aod::TrackSelection, aod::TrackSelectionExtension, aod::TracksExtra>> const& tracks)
   {
+    if (!doprocessHadron) {
+      return; // hadron CME disabled: keep channels/EOS flowing but do nothing
+    }
     const auto cent = collision.centFT0C();
     histosQA.fill(HIST("QA/histEventCount"), 0.5);
     if (!collision.sel8())
@@ -3992,25 +3995,52 @@ struct FlowHadronCme {
       fillHistosQvec(collision, cfgnMods->at(i));
     }
   }
-  // Keep-alive process: on by default so the task keeps its input/output channels
-  // (and the workflow terminates cleanly) even when processHadron is switched off.
-  void processKeepAlive(aod::Collision const&) {}
-  PROCESS_SWITCH(FlowHadronCme, processKeepAlive, "Keep-alive process (keeps the task in the data flow when hadron CME is off)", true);
   PROCESS_SWITCH(FlowHadronCme, processHadron, "Hadron-only CME (no PID, no PID tables required)", true);
 };
 
-// Hadron-only CME runs by default (processHadron = true). The PID part
-// (fill-p-i-dcolums, q-a-process-cent, flow-pid-cme) is disabled by default via
-// processPid = false and can be enabled in the JSON configuration, e.g.:
-//   "fill-p-i-dcolums": { "processPid": true },
-//   "q-a-process-cent": { "processPid": true },
-//   "flow-pid-cme":     { "processPid": true }
+// Hadron-only CME runs by default (FlowHadronCme, processHadron = true).
+// The PID tasks (FillPIDcolums, QAProcessCent, FlowPidCme) are NOT added to the
+// workflow by default: a task whose PROCESS_SWITCH is off still declares its
+// outputs but gets no input channels, never receives end-of-stream, and the
+// workflow then hangs. They are therefore included only when requested via the
+// JSON configuration:
+//   "flow-pid-cme": { "processPid": true }
+// which adds all three PID tasks with their processPid switch forced on.
+static bool pidPartRequested(ConfigContext const& cfgc)
+{
+  try {
+    // the "configuration" ProgOption is not in the ConfigParamStore, so scan argv
+    std::string backend;
+    for (int i = 0; i + 1 < cfgc.argc(); ++i) {
+      std::string arg = cfgc.argv()[i];
+      if (arg == "--configuration" || arg == "-c") {
+        backend = cfgc.argv()[i + 1];
+      } else if (arg.rfind("--configuration=", 0) == 0) {
+        backend = arg.substr(std::string("--configuration=").size());
+      }
+    }
+    if (backend.rfind("json://", 0) != 0) {
+      return false; // no json configuration file -> PID part stays disabled
+    }
+    boost::property_tree::ptree pt;
+    boost::property_tree::read_json(backend.substr(std::string("json://").size()), pt);
+    // values in the JSON config are strings ("true"/"1"), so read as string and compare
+    auto v = pt.get<std::string>("flow-pid-cme.processPid", "false");
+    return v == "true" || v == "1";
+  } catch (const std::exception& e) {
+    LOG(warn) << "Could not read PID switch from configuration (" << e.what() << "), PID part stays disabled";
+    return false;
+  }
+}
+
 WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
 {
-  return WorkflowSpec{
-    adaptAnalysisTask<FillPIDcolums>(cfgc),
-    adaptAnalysisTask<QAProcessCent>(cfgc),
-    adaptAnalysisTask<FlowPidCme>(cfgc),
-    adaptAnalysisTask<FlowHadronCme>(cfgc),
-  };
+  WorkflowSpec workflow;
+  workflow.push_back(adaptAnalysisTask<FlowHadronCme>(cfgc));
+  if (pidPartRequested(cfgc)) {
+    workflow.push_back(adaptAnalysisTask<FillPIDcolums>(cfgc, SetDefaultProcesses{{{"processPid", true}}}));
+    workflow.push_back(adaptAnalysisTask<QAProcessCent>(cfgc, SetDefaultProcesses{{{"processPid", true}}}));
+    workflow.push_back(adaptAnalysisTask<FlowPidCme>(cfgc, SetDefaultProcesses{{{"processPid", true}}}));
+  }
+  return workflow;
 }
