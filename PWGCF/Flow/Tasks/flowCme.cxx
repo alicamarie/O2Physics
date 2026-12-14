@@ -145,7 +145,8 @@ struct FillPIDcolums {
   ConfigurableAxis cfgaxisetaPID{"cfgaxisetaPID", {90, -0.9, 0.9}, "Binning for Pt QA"};
   ConfigurableAxis cfgaxisDCAz{"cfgaxisDCAz", {200, -1, 1}, "Binning for DCAz"};
   ConfigurableAxis cfgaxisDCAxy{"cfgaxisDCAxy", {100, -0.5, 0.5}, "Binning for DCAxy"};
-  ConfigurableAxis cfgaxisChi2Ncls{"cfgaxisChi2Ncls", {50, 0, 5}, "Binning for Chi2Ncls TPC/ITS"};
+  // NOTE: cfgaxisChi2Ncls was removed (inlined below) to keep this struct under the
+  // 99-data-member limit of the GCC (non-structured-binding) path in StructToTuple.h.
 
   Configurable<bool> cfgQuietMode{"cfgQuietMode", false, "open quiet mode for saving cpu cost and only do some basic QA plots"};
   Configurable<bool> cfgRequireGlobalTrack{"cfgRequireGlobalTrack", false, "Require track used must be the global track"};
@@ -547,7 +548,7 @@ struct FillPIDcolums {
     AxisSpec axisITSNcls = {10, -1.5, 8.5, "ITSNcls"};
     AxisSpec axisTPCNcls = {160, 0, 160, "TPCNcls"};
     AxisSpec axisP{50, -5, 5, "#it{p}"};
-    AxisSpec axisChi2Ncls = {cfgaxisChi2Ncls, "#chi^{2}/Ncls"};
+    AxisSpec axisChi2Ncls = {50, 0, 5, "#chi^{2}/Ncls"};
 
     if (!cfgQuietMode) {
       // ITSOnly track check
